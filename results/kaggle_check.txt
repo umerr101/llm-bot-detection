@@ -1,0 +1,36 @@
+Rows: 50000   Columns: ['User ID', 'Username', 'Tweet', 'Retweet Count', 'Mention Count', 'Follower Count', 'Verified', 'Bot Label', 'Location', 'Created At', 'Hashtags']
+Label counts:
+Bot Label
+1    25018
+0    24982
+Unique User IDs: 50000   Unique usernames: 40566
+Unique tweets: 50000   Unique locations: 25199
+
+Random sample:
+               Username                                                                                       Tweet             Location  Bot Label
+11841   christophervega             Girl decade weight letter chair color believe heart deep could relate material.            Aaronfurt          1
+19602  martinezjennifer                               Nice dog sound through technology career agency sister dream.           Watsonstad          1
+45519             jshaw               Throughout front rate guy happy those whom turn final girl large effort ever.        Gutierrezfurt          0
+25747      anitahiggins                        Full wind truth plan crime trip around wrong network education girl.      Samanthachester          0
+42642            john03                                Population manager measure training cup our without special.  New Christopherberg          1
+31902         kathryn31                                  Debate natural red yes produce former have own fine movie.           Justinport          1
+30346     maryhernandez                             Thus policy firm significant stock treatment each matter truth.          West Amanda          1
+12363         jessica10  Assume feeling hundred color force trade tonight professional little picture able pattern.         Gregoryhaven          1
+
+Mean of numeric features by label (near-identical means suggest random labels):
+           Retweet Count  Mention Count  Follower Count
+Bot Label                                              
+0                  49.97           2.53         4985.26
+1                  50.04           2.50         4991.94
+
+Share verified by label:
+Bot Label
+0    0.501
+1    0.499
+
+5-fold cross-validation (0.50 = chance):
+Majority class (baseline)          acc=0.500±0.000  macroF1=0.333  AUC=0.497
+Metadata - Random Forest           acc=0.499±0.005  macroF1=0.499  AUC=0.497
+Metadata - Logistic Regression     acc=0.497±0.004  macroF1=0.496  AUC=0.497
+Tweet text - TF-IDF + LogReg       acc=0.499±0.003  macroF1=0.499  AUC=0.497
+Hashtags - TF-IDF + LogReg         acc=0.498±0.002  macroF1=0.495  AUC=0.499
