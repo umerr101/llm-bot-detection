@@ -75,7 +75,7 @@ def to_bool(series: pd.Series) -> pd.Series:
 
 
 def to_num(series: pd.Series) -> pd.Series:
-    return pd.to_numeric(series, errors="coerce").fillna(0).astype(float)
+    return pd.to_numeric(series.astype(str).str.strip(), errors="coerce").fillna(0).astype(float)
 
 
 def normalise_users(df: pd.DataFrame, dataset: str, group: str, label: int) -> pd.DataFrame:
@@ -150,6 +150,49 @@ def load_cresci(root: Path, dataset: str, groups: dict, max_tweets: int):
     return users, tweets
 
 
+def load_twibot20(root: Path, max_tweets: int):
+    """TwiBot-20: train.json / dev.json / test.json, each a list of
+    {ID, profile{...}, tweet[...], neighbor{...}, domain[...], label}. support.json is unlabelled and skipped.
+    Returns users, tweets and the official split (train / val / test)."""
+    import json
+    users_rows, tweet_rows, split_rows = [], [], []
+    for fname, split in [("train.json", "train"), ("dev.json", "val"), ("test.json", "test")]:
+        path = next(iter(root.rglob(fname)), None)
+        if path is None:
+            print(f"   ! twibot20: {fname} not found, skipping")
+            continue
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            records = json.load(f)
+        for r in records:
+            prof = r.get("profile") or {}
+            row = {k: (str(v).strip() if v is not None else "") for k, v in prof.items()}
+            row["id"] = str(r.get("ID", row.get("id", ""))).strip()
+            row["_label"] = int(str(r.get("label", "0")).strip() or 0)
+            row["_domain"] = ";".join(r.get("domain") or [])
+            users_rows.append(row)
+            split_rows.append({"user_id": row["id"], "split": split})
+            for t in (r.get("tweet") or [])[:max_tweets]:
+                tweet_rows.append({"user_id": row["id"], "text": str(t).strip(), "created_at": ""})
+        print(f"   twibot20/{split:<5} {fname:<10}          users={len(records):>6}")
+
+    if not users_rows:
+        raise SystemExit(f"twibot20: no train/dev/test.json found under {root}")
+    raw = pd.DataFrame(users_rows)
+    for c in ["None", "none"]:
+        raw = raw.replace(c, "")
+    users = pd.concat([
+        normalise_users(raw[raw["_label"] == lab], "twibot20", "bot" if lab else "human", lab)
+        for lab in (0, 1)
+    ], ignore_index=True)
+    users = users.merge(raw[["id", "_domain"]].rename(columns={"id": "user_id", "_domain": "domain"}),
+                        on="user_id", how="left").drop_duplicates("user_id")
+    tweets = pd.DataFrame(tweet_rows, columns=["user_id", "text", "created_at"])
+    split = pd.DataFrame(split_rows).drop_duplicates("user_id")
+    print(f"   twibot20 total                   users={len(users):>6}  bots={int(users['label'].sum()):>6}  "
+          f"humans={int((users['label'] == 0).sum()):>6}  with_tweets={tweets['user_id'].nunique():>6}")
+    return users, tweets, split
+
+
 def load_kaggle(path: Path):
     df = pd.read_csv(path, **READ_KW)
     users = pd.DataFrame()
@@ -204,8 +247,15 @@ def flag_overlaps(datasets: dict) -> None:
         print(f"   {name:<16} overlapping accounts: {int(users['in_other_dataset'].sum())}")
 
 
-def make_splits(users: pd.DataFrame, out_dir: Path, name: str) -> None:
+def make_splits(users: pd.DataFrame, out_dir: Path, name: str, official: pd.DataFrame | None = None) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
+    if official is not None:
+        # Datasets with an official split (TwiBot-20) keep it; the same split is written for every seed,
+        # so seeds then only change model initialisation.
+        official = official[official["user_id"].isin(set(users["user_id"]))]
+        for seed in SEEDS:
+            official.to_csv(out_dir / f"{name}_seed{seed}.csv", index=False)
+        return
     ids, y = users["user_id"].values, users["label"].values
     for seed in SEEDS:
         train_ids, temp_ids, _, y_temp = train_test_split(ids, y, test_size=0.30, stratify=y, random_state=seed)
@@ -233,6 +283,8 @@ def main():
     c15 = next((p for p in raw.iterdir() if p.is_dir() and "2015" in p.name), None)
     c17 = next((p for p in raw.iterdir() if p.is_dir() and "2017" in p.name), None)
     kag = next(iter(raw.rglob("bot_detection_data.csv")), None)
+    tb20 = next((p for p in raw.iterdir() if p.is_dir() and "twibot" in p.name.lower() and "20" in p.name), None)
+    official_splits = {}
 
     if c15:
         print("Loading Cresci-2015 ...")
@@ -240,6 +292,11 @@ def main():
     if c17:
         print("Loading Cresci-2017 ...")
         datasets["cresci2017"] = load_cresci(c17, "cresci2017", CRESCI_2017_GROUPS, args.max_tweets)
+    if tb20:
+        print("Loading TwiBot-20 ...")
+        u, t, s = load_twibot20(tb20, args.max_tweets)
+        datasets["twibot20"] = (u, t)
+        official_splits["twibot20"] = s
     if kag:
         print("Loading Kaggle (DeepBot) ...")
         datasets["kaggle_deepbot"] = load_kaggle(kag)
@@ -254,7 +311,7 @@ def main():
     for name, (users, tweets) in datasets.items():
         users.to_csv(out / f"users_{name}.csv", index=False)
         tweets.to_csv(out / f"tweets_{name}.csv", index=False)
-        make_splits(users, out / "splits", name)
+        make_splits(users, out / "splits", name, official_splits.get(name))
         rows.append({
             "dataset": name,
             "accounts": len(users),
