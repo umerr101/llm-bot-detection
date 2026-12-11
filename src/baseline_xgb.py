@@ -4,8 +4,9 @@ baseline_xgb.py - Metadata-only XGBoost baseline (Botometer-style profile featur
 Runs, for 3 seeds:
   * within-dataset: train on A/train, test on A/test           (A = B)
   * cross-dataset:  train on A/train, test on B/test           (A != B)
-    accounts flagged in_other_dataset are removed from every TEST set,
-    so no account is ever seen in training and testing.
+    accounts of B that also exist anywhere in A are removed from B's test set,
+    so no account is ever seen in training and testing. A pair whose test set is left
+    with a single class is reported as not evaluable (NaN), never as a score.
 
 Usage (from the repo root, after prepare_data.py):
     pip install xgboost
@@ -143,7 +144,20 @@ def main():
             for test_name in args.datasets:
                 Xb, yb, overlap_b, splits_b = data[test_name]
                 te = ids_for(splits_b[seed], "test", Xb.index)
-                te = te[overlap_b.loc[te].values == 0]  # never test on accounts shared with another dataset
+                if test_name != train_name:
+                    # never test on an account that also exists in the training dataset
+                    te = te.difference(Xa.index)
+                if len(te) == 0 or yb.loc[te].nunique() < 2:
+                    print(f"{train_name:>12} -> {test_name:<12} seed={seed}  NOT EVALUABLE: "
+                          f"after removing accounts shared with {train_name}, the test set has "
+                          f"{len(te)} accounts and only one class")
+                    rows.append({"time": stamp, "model": "xgboost", "features": "metadata",
+                                 "train": train_name, "test": test_name, "seed": seed,
+                                 "setting": "cross", "n_train": len(tr), "n_test": len(te),
+                                 "test_bot_share": float(yb.loc[te].mean()) if len(te) else np.nan,
+                                 "macro_f1": np.nan, "mcc": np.nan, "precision_bot": np.nan,
+                                 "recall_bot": np.nan, "auc": np.nan, "accuracy": np.nan})
+                    continue
                 prob = model.predict_proba(Xb.loc[te])[:, 1]
                 m = metrics(yb.loc[te].values, prob)
                 rows.append({"time": stamp, "model": "xgboost", "features": "metadata",
@@ -164,7 +178,7 @@ def main():
         std = runs.pivot_table(index="train", columns="test", values=metric, aggfunc="std")
         mean = mean.loc[args.datasets, args.datasets]
         std = std.loc[args.datasets, args.datasets]
-        table = mean.round(3).astype(str) + " ± " + std.round(3).astype(str)
+        table = (mean.round(3).astype(str) + " ± " + std.round(3).astype(str)).where(mean.notna(), "n/a")
         table.to_csv(results / f"xgb_matrix_{metric}.csv")
         print(f"\n{metric} (rows = trained on, columns = tested on, mean ± std over {len(SEEDS)} seeds)")
         print(table.to_string())
